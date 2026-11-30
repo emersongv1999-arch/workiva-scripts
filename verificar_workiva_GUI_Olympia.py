@@ -52,7 +52,14 @@ _REG_URL_B64 = (
 # Excel EN LA NUBE (0 = borrar todo). La limpieza no se hace desde este
 # programa: reescribir el archivo local chocaba con OneDrive y rompia el
 # flujo del registro. Vacio = el boton avisa que falta configurarlo.
-_LIMPIAR_URL_B64 = ""
+_LIMPIAR_URL_B64 = (
+    "aHR0cHM6Ly9kZWZhdWx0MGE1MjA0ODY2MjExNGMzNGJmNDg4NWE1NjNlYzc3LjlhLmVudmlyb25t"
+    "ZW50LmFwaS5wb3dlcnBsYXRmb3JtLmNvbTo0NDMvcG93ZXJhdXRvbWF0ZS9hdXRvbWF0aW9ucy9k"
+    "aXJlY3QvY3UvMTMvd29ya2Zsb3dzLzEyZGNhZGRhZDkyOTRmMWI4ZTVhZjIyZDdhZWI0OWRiL3Ry"
+    "aWdnZXJzL21hbnVhbC9wYXRocy9pbnZva2U/YXBpLXZlcnNpb249MSZzcD0lMkZ0cmlnZ2VycyUy"
+    "Rm1hbnVhbCUyRnJ1biZzdj0xLjAmc2lnPTJiZHg2eVg4LXpkYmlwbmtpRkI4QkNna1QyeU1wWkYx"
+    "S09oazdRSGRPbXM="
+)
 
 TOKEN_URL  = "https://api.app.wdesk.com/iam/v1/oauth2/token"
 WDESK_BASE = "https://api.app.wdesk.com"
