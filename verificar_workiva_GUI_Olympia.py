@@ -47,6 +47,12 @@ _REG_URL_B64 = (
     "Rm1hbnVhbCUyRnJ1biZzdj0xLjAmc2lnPUVaY3FraHphUlJzZmJZSDBESTdVTzVxVnJWWjRVanJR"
     "ZUl3TXZNaTNNUlE="
 )
+# Flujo de LIMPIEZA (solo lo usa el boton "Limpiar registros" del Monitoreo):
+# recibe {"meses": N} y corre el Office Script "LimpiarRegistro" en el mismo
+# Excel EN LA NUBE (0 = borrar todo). La limpieza no se hace desde este
+# programa: reescribir el archivo local chocaba con OneDrive y rompia el
+# flujo del registro. Vacio = el boton avisa que falta configurarlo.
+_LIMPIAR_URL_B64 = ""
 
 TOKEN_URL  = "https://api.app.wdesk.com/iam/v1/oauth2/token"
 WDESK_BASE = "https://api.app.wdesk.com"
@@ -2519,10 +2525,11 @@ class App(tk.Tk):
 
     def _mon_limpiar(self):
         """Ventana para depurar el registro: borrar todo o dejar solo los
-        ultimos meses. Siempre deja antes una copia de respaldo."""
-        ruta = self._mon_ruta.get().strip()
-        if not ruta or not os.path.isfile(ruta):
-            messagebox.showwarning("Limpiar", "Primero carga el archivo de registro (Actualizar).")
+        ultimos meses. La limpieza la hace Power Automate en la nube."""
+        if not _LIMPIAR_URL_B64:
+            messagebox.showwarning(
+                "Limpiar", "La limpieza todavía no está configurada en este Auditor "
+                           "(falta la dirección del flujo de limpieza).")
             return
         dlg = tk.Toplevel(self); dlg.title("Limpiar registros"); dlg.transient(self)
         dlg.configure(bg=CGE_CARD); dlg.resizable(False, False); dlg.grab_set()
@@ -2541,14 +2548,14 @@ class App(tk.Tk):
         tk.Radiobutton(cont, text="Borrar TODOS los registros", variable=modo, value="todo",
                        bg=CGE_CARD, fg=CGE_TEXT, selectcolor=CGE_LIGHT, activebackground=CGE_CARD,
                        font=FONT_SMALL).pack(anchor="w", pady=(4, 0))
-        tk.Label(cont, text="Antes se guarda una copia de respaldo al lado del archivo.\n"
-                            "Hazlo con el Excel CERRADO y cuando nadie esté usando su Auditor.",
+        tk.Label(cont, text="La limpieza la hace Power Automate en la nube y tarda ~1 minuto.\n"
+                            "Si algo sale mal, OneDrive guarda el historial de versiones del archivo.",
                  bg=CGE_CARD, fg=CGE_MUTED, font=FONT_SMALL, justify="left").pack(anchor="w", pady=(10, 12))
         bar = tk.Frame(cont, bg=CGE_CARD); bar.pack(fill="x")
 
         def aceptar():
             dlg.destroy()
-            self._mon_limpiar_ejecutar(modo.get(), int(meses.get()))
+            self._mon_limpiar_ejecutar(0 if modo.get() == "todo" else int(meses.get()))
         tk.Button(bar, text="Limpiar", font=("Segoe UI", 10, "bold"), bg=CGE_BLUE, fg=CGE_WHITE,
                   relief="flat", bd=0, padx=14, pady=6, cursor="hand2", command=aceptar).pack(side="right")
         tk.Button(bar, text="Cancelar", font=FONT_SMALL, bg=CGE_BORDER, fg=CGE_TEXT, relief="flat",
@@ -2558,68 +2565,36 @@ class App(tk.Tk):
         y = self.winfo_rooty() + (self.winfo_height() - dlg.winfo_height()) // 2
         dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
 
-    def _mon_limpiar_ejecutar(self, modo, meses):
-        import io as _io, datetime as _dt
-        ruta = self._mon_ruta.get().strip()
-        try:
-            from openpyxl import load_workbook
-            from openpyxl.utils import get_column_letter
-            datos = _leer_archivo_aunque_este_abierto(ruta)
-        except Exception as e:
-            messagebox.showerror("Limpiar", f"No se pudo leer el archivo:\n{e}")
-            return
-        # Respaldo con los bytes originales (copia exacta, nunca se pierde nada)
-        base, ext = os.path.splitext(ruta)
-        respaldo = f"{base}_respaldo_{_dt.datetime.now():%Y%m%d_%H%M}{ext or '.xlsx'}"
-        try:
-            with open(respaldo, "wb") as fh:
-                fh.write(datos)
-        except Exception as e:
-            messagebox.showerror("Limpiar", f"No se pudo crear el respaldo, no se limpió nada:\n{e}")
-            return
-        try:
-            wb = load_workbook(_io.BytesIO(datos))
-            ws = wb.active
-            todas = list(ws.iter_rows(values_only=True))
-            if not todas:
-                messagebox.showinfo("Limpiar", "El registro ya está vacío."); return
-            header = list(todas[0])
+    def _mon_limpiar_ejecutar(self, meses):
+        """Pide la limpieza al flujo de Power Automate: {"meses": N} (0 = todo).
+        El flujo corre el Office Script en el Excel en linea, donde tambien
+        escribe el registro; asi no hay dos versiones del archivo."""
+        def _pedir():
             try:
-                fi = [str(c).strip() for c in header].index("Fecha")
-            except ValueError:
-                fi = 0
-            corte = _dt.date.today() - _dt.timedelta(days=meses * 31)
-
-            def conservar(r):
-                if modo == "todo":
-                    return False
-                dt = self._mon_dt(str(r[fi]) if fi < len(r) and r[fi] is not None else "")
-                return dt is None or dt.date() >= corte   # lo que no se entiende la fecha, se conserva
-
-            kept = [list(r) for r in todas[1:] if any(c not in (None, "") for c in r) and conservar(r)]
-            borradas = max(0, len(todas) - 1 - len(kept))
-            if ws.max_row > 1:
-                ws.delete_rows(2, ws.max_row - 1)
-            for r in kept:
-                ws.append(r)
-            if ws.tables:
-                tname = next(iter(ws.tables))
-                ncol = len(header)
-                nfil = max(len(kept), 1)
-                ws.tables[tname].ref = f"A1:{get_column_letter(ncol)}{1 + nfil}"
-            wb.save(ruta)
-        except PermissionError:
-            messagebox.showwarning(
-                "Limpiar", "No se pudo escribir el archivo: seguramente lo tienes abierto en "
-                           "Excel. Ciérralo y vuelve a intentar.\n\n"
-                           f"El respaldo quedó en:\n{os.path.basename(respaldo)}")
-            return
-        except Exception as e:
-            messagebox.showerror("Limpiar", f"No se pudo limpiar (el respaldo quedó a salvo):\n{e}")
-            return
-        self._mon_cargar()
-        messagebox.showinfo("Limpiar", f"Listo: se quitaron {borradas} registro(s).\n\n"
-                            f"Copia de respaldo:\n{os.path.basename(respaldo)}")
+                import urllib.request, ssl, json, base64
+                url = base64.b64decode(_LIMPIAR_URL_B64).decode()
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                req = urllib.request.Request(
+                    url, data=json.dumps({"meses": int(meses)}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"}, method="POST")
+                with urllib.request.urlopen(req, context=ctx, timeout=20) as r:
+                    codigo = r.status
+                if codigo in (200, 202):
+                    que = "todos los registros" if meses == 0 else f"lo anterior a los últimos {meses} mes(es)"
+                    self.after(0, lambda: messagebox.showinfo(
+                        "Limpiar", f"Listo: se pidió borrar {que}.\n\n"
+                                   "Power Automate lo hace en ~1 minuto. Después presiona "
+                                   "«Actualizar» para ver el registro limpio."))
+                else:
+                    self.after(0, lambda c=codigo: messagebox.showerror(
+                        "Limpiar", f"El flujo de limpieza respondió {c}. No se borró nada."))
+            except Exception as e:
+                self.after(0, lambda err=str(e): messagebox.showerror(
+                    "Limpiar", f"No se pudo contactar al flujo de limpieza:\n{err}\n\n"
+                               "No se borró nada."))
+        threading.Thread(target=_pedir, daemon=True).start()
 
     def _registrar(self, modulo, detalle, func, *args):
         """Corre el hilo de un modulo y, al terminar, deja una fila en el
