@@ -38,7 +38,7 @@ AUDITOR_NAME  = "Violeta Rangel"
 # la red lo bloquea, no pasa nada y el Auditor sigue igual. La URL es la "llave"
 # del flujo; va en base64 para no dejarla en texto plano a la vista (no es
 # seguridad real). El registro de uso debe estar informado a las personas.
-AUDITOR_VERSION = "2026.11"
+AUDITOR_VERSION = "2026.12"
 _REG_URL_B64 = (
     "aHR0cHM6Ly9kZWZhdWx0MGE1MjA0ODY2MjExNGMzNGJmNDg4NWE1NjNlYzc3LjlhLmVudmlyb25t"
     "ZW50LmFwaS5wb3dlcnBsYXRmb3JtLmNvbTo0NDMvcG93ZXJhdXRvbWF0ZS9hdXRvbWF0aW9ucy9k"
@@ -1327,7 +1327,10 @@ def _registrar_uso(modulo, detalle, resultado, duracion):
             import urllib.request, ssl, json, socket, getpass, datetime, base64, os
             url = base64.b64decode(_REG_URL_B64).decode()
             fila = {
-                "Fecha":          datetime.datetime.now().strftime("%d-%m-%Y %H:%M"),
+                # Formato ISO (año-mes-día): el Excel en línea lo entiende igual en
+                # cualquier idioma. Con día-mes-año, los días 1 a 12 los tomaba como
+                # mes-día (01-12 quedaba como 12 de enero).
+                "Fecha":          datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
                 "Auditor":        AUDITOR_NAME,
                 "UsuarioWindows": (os.environ.get("USERNAME") or getpass.getuser() or "")[:80],
                 "Computador":     (os.environ.get("COMPUTERNAME") or socket.gethostname() or "")[:80],
@@ -2358,16 +2361,29 @@ class App(tk.Tk):
         out = []
         if filas:
             encab = [str(c).strip() if c is not None else "" for c in filas[0]]
-            pos = {c: (encab.index(c) if c in encab else None) for c in cols}
+            pos = {c: (encab.index(c) if c in encab else None) for c in cols + ["Version"]}
+
+            def _celda(fila, c):
+                i = pos[c]
+                v = fila[i] if (i is not None and i < len(fila)) else None
+                return "" if v is None else v
+
             for fila in filas[1:]:
                 if not any(fila):
                     continue
                 reg = {}
                 for c in cols:
-                    i = pos[c]
-                    v = fila[i] if (i is not None and i < len(fila)) else ""
-                    reg[c] = "" if v is None else str(v)
-                reg["_dt"] = self._mon_dt(reg["Fecha"])
+                    v = _celda(fila, c)
+                    if c == "Detalle" and isinstance(v, _dt.datetime):
+                        # El Excel convirtió "11-2026" en fecha: se devuelve como período
+                        v = (f"Periodo {v.month:02d}-{v.year}"
+                             if v.day == 1 and not (v.hour or v.minute)
+                             else v.strftime("%d-%m-%Y"))
+                    reg[c] = str(v)
+                dt = self._mon_dt(_celda(fila, "Fecha"), _celda(fila, "Version"))
+                reg["_dt"] = dt
+                if dt is not None:
+                    reg["Fecha"] = dt.strftime("%d-%m-%Y %H:%M")
                 out.append(reg)
         self._mon_filas = out
         auds = sorted({f["Auditor"] for f in out if f["Auditor"]})
@@ -2384,12 +2400,40 @@ class App(tk.Tk):
         self._mon_pintar()
 
     @staticmethod
-    def _mon_dt(fecha):
+    def _mon_dt(fecha, version=""):
+        """Fecha de una fila del registro, venga como venga del Excel.
+
+        - Texto "dd-mm-aaaa HH:MM" (versiones hasta 2026.11, días 13 a 31).
+        - Texto "aaaa-mm-dd HH:MM" (desde 2026.12).
+        - Fecha de Excel. Si la mandó una versión hasta 2026.11, el Excel la
+          convirtió leyendo mes-día (01-12 -> 12 de enero), así que se vuelven
+          a cruzar día y mes. Desde 2026.12 la fecha ya viene bien."""
         import datetime as _dt
-        m = re.match(r"(\d{2})-(\d{2})-(\d{4})\s+(\d{2}):(\d{2})", fecha or "")
-        if not m:
-            return None
-        d, mo, y, h, mi = map(int, m.groups())
+        if isinstance(fecha, (int, float)) and not isinstance(fecha, bool):
+            try:      # número de serie de Excel
+                fecha = _dt.datetime(1899, 12, 30) + _dt.timedelta(days=float(fecha))
+            except (OverflowError, ValueError):
+                return None
+        if isinstance(fecha, _dt.datetime):
+            try:
+                nueva = float(str(version).strip()) >= 2026.12 - 1e-9
+            except ValueError:
+                nueva = False
+            if not nueva and fecha.day <= 12:
+                try:
+                    fecha = fecha.replace(month=fecha.day, day=fecha.month)
+                except ValueError:
+                    pass
+            return fecha.replace(second=0, microsecond=0)
+        texto = str(fecha or "").strip()
+        m = re.match(r"(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})", texto)
+        if m:
+            y, mo, d, h, mi = map(int, m.groups())
+        else:
+            m = re.match(r"(\d{2})-(\d{2})-(\d{4})\s+(\d{2}):(\d{2})", texto)
+            if not m:
+                return None
+            d, mo, y, h, mi = map(int, m.groups())
         try:
             return _dt.datetime(y, mo, d, h, mi)
         except ValueError:
